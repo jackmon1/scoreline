@@ -1,0 +1,7 @@
+build/
+.gradle/
+*.apk
+*.pbw
+local.properties
+/build-scoreline.sh
+/build-scoreline-watch.sh

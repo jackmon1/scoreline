@@ -514,6 +514,7 @@ const LEAGUES = [
   {k:'mlax', n:"Men's College Lacrosse", s:'MLAX', g:'Lacrosse', p:'lacrosse/mens-college-lacrosse', t:1, col:1, rk:1},
   {k:'wlax', n:"Women's College Lacrosse", s:'WLAX', g:'Lacrosse', p:'lacrosse/womens-college-lacrosse', t:1, col:1},
   {k:'pll',  n:'PLL', g:'Lacrosse', p:'lacrosse/pll', t:1},
+  {k:'uel',  n:'Europa League', s:'UEL', g:'Soccer', p:'soccer/uefa.europa', t:1},
   {k:'afl',  n:'AFL', g:'Other', p:'australian-football/afl', t:1},
   {k:'pga',  n:'PGA Tour', s:'PGA', g:'Golf', p:'golf/pga'},
   {k:'lpga', n:'LPGA', g:'Golf', p:'golf/lpga'},
@@ -523,6 +524,18 @@ const LEAGUES = [
   {k:'ufc',  n:'UFC', g:'Combat', p:'mma/ufc'},
   {k:'atp',  n:'ATP Tennis', s:'ATP', g:'Tennis', p:'tennis/atp'},
   {k:'wta',  n:'WTA Tennis', s:'WTA', g:'Tennis', p:'tennis/wta'},
+  // Special events: tournaments that only run part of the year (ev: left out of "No games" when they're not on)
+  {k:'wjc',  n:'World Juniors (IIHF U20)', s:'WJC', g:'Special Events', p:'hockey/wjc', t:1, rk:1, ev:1, iihf:1, nq:'World Juniors'},
+  {k:'ohm',  n:"Olympic Men's Hockey", s:'OLY HKY', g:'Special Events', p:'hockey/olympics-mens-ice-hockey', t:1, ev:1, nq:'Olympic hockey'},
+  {k:'ohw',  n:"Olympic Women's Hockey", s:'OLY WHKY', g:'Special Events', p:'hockey/olympics-womens-ice-hockey', t:1, ev:1, nq:"Olympic women's hockey"},
+  {k:'wch',  n:'World Cup of Hockey', s:'WCH', g:'Special Events', p:'hockey/hockey-world-cup', t:1, ev:1, nq:'World Cup of Hockey'},
+  {k:'wc',   n:'FIFA World Cup', s:'World Cup', g:'Special Events', p:'soccer/fifa.world', t:1, ev:1, nq:'World Cup'},
+  {k:'wwc',  n:"FIFA Women's World Cup", s:"Women's WC", g:'Special Events', p:'soccer/fifa.wwc', t:1, ev:1, nq:"Women's World Cup"},
+  {k:'cwc',  n:'FIFA Club World Cup', s:'Club WC', g:'Special Events', p:'soccer/fifa.cwc', t:1, ev:1},
+  {k:'euro', n:'UEFA Euro', s:'Euro', g:'Special Events', p:'soccer/uefa.euro', t:1, ev:1, nq:'Euro'},
+  {k:'copa', n:'Copa América', s:'Copa', g:'Special Events', p:'soccer/conmebol.america', t:1, ev:1, nq:'Copa America'},
+  {k:'gold', n:'Gold Cup', g:'Special Events', p:'soccer/concacaf.gold', t:1, ev:1, nq:'Gold Cup'},
+  {k:'wbc',  n:'World Baseball Classic', s:'WBC', g:'Special Events', p:'baseball/world-baseball-classic', t:1, ev:1, nq:'World Baseball Classic'},
 ];
 const LG = Object.fromEntries(LEAGUES.map(l=>[l.k,l]));
 const short = l => l.s || l.n;
@@ -569,11 +582,220 @@ function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('on
 const BASE='https://site.api.espn.com/apis/site/v2/sports/';
 const mem=new Map();
 async function fetchJSON(url){
+  if(IIHF.test.test(url)) return IIHF.handle(url);
   let r;
   try{ r=await fetch(url); }
   catch(e){ if(NATIVE) return JSON.parse(await nativeGet(url)); if(!S.server) throw e; r=await fetch(S.server+'/proxy?url='+encodeURIComponent(url)); }
   if(!r.ok) throw new Error('HTTP '+r.status);
   return r.json();
+}
+/* ---------------- Special events: IIHF World Juniors ----------------
+   ESPN doesn't carry the World Juniors, so this reads the IIHF's own game feed (the data behind iihf.com)
+   and answers in ESPN's shape. The rest of the app then treats it like any other league. */
+const IIHF=(()=>{
+  const API='https://game-center-api.iihf.com/game-center/tournaments/';
+  const TOURN={2027:781, 2028:786};            // World Juniors tournament ids by the year the tournament ends
+  const NAMES={AUT:'Austria',CAN:'Canada',CZE:'Czechia',DEN:'Denmark',FIN:'Finland',GER:'Germany',KAZ:'Kazakhstan',LAT:'Latvia',NOR:'Norway',SLO:'Slovenia',SUI:'Switzerland',SVK:'Slovakia',SWE:'Sweden',USA:'United States',FRA:'France',HUN:'Hungary',ITA:'Italy',JPN:'Japan',POL:'Poland',UKR:'Ukraine',GBR:'Great Britain'};
+  const COLORS={CAN:'d52b1e',USA:'0a3161',SWE:'006aa7',FIN:'002f6c',CZE:'11457e',SVK:'0b4ea2',SUI:'d52b1e',GER:'1f1f1f',LAT:'9e3039',NOR:'ba0c2f',DEN:'c8102e',KAZ:'00a3c7',AUT:'c8102e',SLO:'005da4'};
+  const FLAG={LAT:'lva',SLO:'svn',SUI:'sui',GER:'ger',DEN:'den'};
+  const PER={'1':[1,20],'2':[2,40],'3':[3,60],'OT':[4,null],'GWS':[5,null],'SO':[5,null]};
+  const raw=new Map();
+  const txt=v=>v==null?'':String(v).trim();
+  const int=v=>{ const n=parseInt(v,10); return isNaN(n)?0:n; };
+  const decided=c=>/^[A-Z]{3}$/.test(c) && c!=='WSF' && c!=='LSF';
+  function season(d=new Date()){ return d.getFullYear()+(d.getMonth()>=6?1:0); }
+  function tid(){ return TOURN[season()]||null; }
+  async function get(path, ttl=20e3){
+    const url=API+path, hit=raw.get(url);
+    if(hit && Date.now()-hit.t<ttl) return hit.d;
+    if(hit?.p) return hit.p;
+    const p=(async()=>{ let r; try{ r=await fetch(url); }catch(e){ if(NATIVE) return JSON.parse(await nativeGet(url)); throw e; }
+      if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })();
+    raw.set(url,{...(hit||{}),p});
+    try{ const d=await p; raw.set(url,{t:Date.now(),d}); return d; }
+    catch(e){ if(hit?.d){ raw.set(url,hit); return hit.d; } raw.delete(url); throw e; }
+  }
+  async function games(){ const t=tid(); if(!t) return {t:null, list:[]};
+    const d=await get(`${t}/schedule`); const list=(Array.isArray(d)?d:d?.games)||[]; return {t, list:list.filter(g=>g&&typeof g==='object')}; }
+  const evId=(t,n)=>String(t*1000+int(n));
+  const logo=c=>`https://a.espncdn.com/i/teamlogos/countries/500/${FLAG[c]||c.toLowerCase()}.png`;
+  function team(c){ const n=NAMES[c]||c; return {id:c, uid:'iihf:'+c, abbreviation:c, displayName:n, shortDisplayName:n, name:n, location:n, color:COLORS[c]||'334155', logo:logo(c), logos:[{href:logo(c)}]}; }
+  /* Tournament table: 3 points for a win in regulation, 2 for an overtime or shootout win, 1 for an overtime or shootout loss */
+  function table(list, before){
+    const T={};
+    const row=c=>T[c]||(T[c]={c, gp:0, w:0, otw:0, otl:0, l:0, gf:0, ga:0, pts:0, group:''});
+    list.forEach(g=>{ const h=txt(g.homeTeamCode), a=txt(g.guestTeamCode);
+      if(g.group && /prelim/i.test(txt(g.stage)||'prelim')){ if(decided(h)) row(h).group=txt(g.group); if(decided(a)) row(a).group=txt(g.group); }
+      if(txt(g.status)!=='completed' || !decided(h) || !decided(a)) return;
+      if(before && Date.parse(g.dateTime)>=before) return;
+      const hs=int(g.homeScore), as=int(g.guestScore); if(hs===as) return;
+      const ex=!!(g.overtime||g.shootout), [W,L]=hs>as?[h,a]:[a,h];
+      [[h,hs,as],[a,as,hs]].forEach(([c,f,x])=>{ const r=row(c); r.gp++; r.gf+=f; r.ga+=x; });
+      if(ex){ row(W).otw++; row(W).pts+=2; row(L).otl++; row(L).pts+=1; } else { row(W).w++; row(W).pts+=3; row(L).l++; }
+    });
+    return T;
+  }
+  const rec=r=>r?`${r.w+r.otw}-${r.l}-${r.otl}`:'0-0-0';
+  function groups(T){ const by={}; Object.values(T).forEach(r=>{ (by[r.group||'']=by[r.group||'']||[]).push(r); });
+    for(const k in by) by[k].sort((x,y)=>y.pts-x.pts || (y.gf-y.ga)-(x.gf-x.ga) || y.gf-x.gf || x.c.localeCompare(y.c));
+    return by; }
+  function periodClock(plays){
+    let name=null; plays.forEach(e=>{ const p=txt(e.period); if(PER[p] && (!name || PER[p][0]>PER[name][0])) name=p; });
+    if(!name) return {period:0, clock:''};
+    const [period,ends]=PER[name]; if(!ends) return {period, clock:''};
+    let el=(ends-20)*60; plays.forEach(e=>{ if(txt(e.period)!==name) return; const [m,s]=txt(e.time).split(':'); const at=int(m)*60+int(s); if(at<=ends*60) el=Math.max(el,at); });
+    const left=ends*60-el; return {period, clock: left===0&&period>=3 ? '' : `${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`};
+  }
+  const perShort=p=>p>4?'SO':p===4?'OT':'P'+p;
+  function status(g, plays){
+    const st=txt(g.status), text=txt(g.statusText), low=(st+' '+text).toLowerCase();
+    const mk=(state,detail,period=0,clock='',completed=false)=>({period, displayClock:clock, clock:0, type:{state, completed, detail, shortDetail:detail, description:detail, name:state==='in'?'STATUS_IN_PROGRESS':state==='post'?'STATUS_FINAL':'STATUS_SCHEDULED'}});
+    if(/postpon|cancel|suspend/.test(low)) return mk('post', text||st);
+    if(st==='completed'){ const p=g.shootout?5:g.overtime?4:3; return mk('post', {3:'Final',4:'Final/OT',5:'Final/SO'}[p], p, '', true); }
+    if(st==='inPlay'){
+      const t=text.toLowerCase();
+      if(t.endsWith('ended') && !t.startsWith('pre')){ let p=+((/[123]/.exec(text)||[])[0]||0); if(/overtime/.test(t)) p=4; if(!p && plays) p=periodClock(plays).period;
+        return mk('in', p===1||p===2?`End of ${p===1?'1st':'2nd'}`:p===3?'End of 3rd':p===4?'End of OT':'Intermission', p); }
+      if(plays){ const {period,clock}=periodClock(plays); if(period) return mk('in', clock?`${clock} - ${period>3?(period>4?'Shootout':'OT'):ordn(period)}`:(period>4?'Shootout':period>3?'OT':ordn(period)+' Period'), period, clock); }
+      return mk('in', text||'Live');
+    }
+    return mk('pre', g.dateToBeDecided?'TBD':(text&&!/scheduled/i.test(text)?text:'Scheduled'));
+  }
+  function event(t, g, T, plays){
+    const n=txt(g.number), date=txt(g.dateTime), h=txt(g.homeTeamCode), a=txt(g.guestTeamCode);
+    if(!n || !date || !decided(h) || !decided(a)) return null;
+    const id=evId(t,n), s=status(g,plays), done=s.type.completed, hs=int(g.homeScore), as=int(g.guestScore);
+    const comp=(c,side,score,other)=>({id:c, homeAway:side, score:s.type.state==='pre'?'':String(score), winner:done?score>other:undefined, team:team(c), records:[{type:'total', summary:rec(T[c])}], record:[{summary:rec(T[c])}]});
+    const note=[txt(g.stage), g.group?`Group ${txt(g.group)}`:''].filter(Boolean).join(' · ');
+    return {id, uid:'iihf:'+id, date:new Date(date).toISOString(), name:`${NAMES[a]||a} at ${NAMES[h]||h}`, shortName:`${a} @ ${h}`, status:s,
+      competitions:[{id, date:new Date(date).toISOString(), status:s, neutralSite:true, notes:note?[{headline:note}]:[], venue:{fullName:txt(g.venue)},
+        competitors:[comp(h,'home',hs,as), comp(a,'away',as,hs)], broadcasts:[]}]};
+  }
+  async function playsFor(t, n){ try{ const d=await get(`${t}/games/${n}/events`, 15e3); const e=(Array.isArray(d)?d:d?.events)||[]; return e.filter(x=>x&&typeof x==='object'); }catch(e){ return null; } }
+  async function events(filter, clock){
+    const {t,list}=await games(); if(!t) return [];
+    const T=table(list), out=[];
+    for(const g of list){ if(filter && !filter(g)) continue;
+      const plays = clock && txt(g.status)==='inPlay' ? await playsFor(t, g.number) : null;
+      const ev=event(t,g,T,plays); if(ev) out.push(ev); }
+    return out.sort((x,y)=>new Date(x.date)-new Date(y.date));
+  }
+  function findPlayers(d){ let best=[]; const walk=(o,dep)=>{ if(!o||typeof o!=='object'||dep>5) return; if(Array.isArray(o)){ if(o.some(x=>x&&typeof x==='object'&&(x.familyName||x.lastName))) { if(o.length>best.length) best=o; return; } o.forEach(x=>walk(x,dep+1)); return; } Object.values(o).forEach(v=>walk(v,dep+1)); }; walk(d,0); return best; }
+  async function roster(t, c){ try{ return findPlayers(await get(`${t}/teams/${c}/roster`, 30*60e3)); }catch(e){ return []; } }
+  const pname=p=>[txt(p.givenName||p.firstName), txt(p.familyName||p.lastName)].filter(Boolean).map(s=>s.charAt(0)+s.slice(1).toLowerCase().replace(/([ -])(\w)/g,(m,a,b)=>a+b.toUpperCase())).join(' ');
+  const posAb=p=>({GK:'G',G:'G',D:'D',F:'F'}[txt(p.position).toUpperCase()]||txt(p.position));
+  async function summary(id){
+    const t=Math.floor(+id/1000), n=(+id)%1000;
+    const {list}=await games(); const g=list.find(x=>int(x.number)===n); if(!g) throw new Error('Game not found');
+    const T=table(list), h=txt(g.homeTeamCode), a=txt(g.guestTeamCode);
+    const live=txt(g.status)!=='scheduled';
+    const [plays, rh, ra]=await Promise.all([live?playsFor(t,n):Promise.resolve(null), roster(t,h), roster(t,a)]);
+    const ev=event(t,g,T,plays); if(!ev) throw new Error('Teams not decided yet');
+    const names=new Map(); [[rh,h],[ra,a]].forEach(([r,c])=>r.forEach(p=>names.set(String(p.id??p.playerId),{n:pname(p), c, num:txt(p.number||p.jerseyNumber)})));
+    const who=pid=>{ const p=names.get(String(pid)); return p?p.n:''; };
+    const comp=ev.competitions[0];
+    const lines={[h]:[0,0,0,0], [a]:[0,0,0,0]};
+    const out=[]; let ph=0, pa=0; const sog={[h]:0,[a]:0}, pim={[h]:0,[a]:0}, ppg={[h]:0,[a]:0};
+    (plays||[]).forEach((e,i)=>{
+      const type=txt(e.type), per=PER[txt(e.period)]||[0,null], tc=txt(e.teamCode);
+      const [m,s]=txt(e.time).split(':'); const at=int(m)*60+int(s);
+      const clock=per[1] && txt(e.time) ? (()=>{ const left=Math.max(0,per[1]*60-at); return `${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; })() : '';
+      let hs=e.homeScore!=null?int(e.homeScore):ph, gs=e.guestScore!=null?int(e.guestScore):pa;
+      let scorer=tc;
+      if(type==='goal'){ if(!scorer) scorer = hs>ph?h:gs>pa?a:''; if(e.homeScore==null && scorer){ if(scorer===h) hs=ph+1; else gs=pa+1; }
+        if(scorer && per[0]>=1 && per[0]<=4) lines[scorer][per[0]-1]++; if(scorer) sog[scorer]++;
+        if(/pp/i.test(txt(e.situation)) && scorer) ppg[scorer]++; }
+      if(type==='shot' && tc) sog[tc]++;
+      if(type==='penalty' && tc){ const mins=int(e.penaltyMinutes||e.minutes||e.duration); pim[tc]+=mins||2; }
+      let text='';
+      const tn=NAMES[tc]||tc;
+      if(type==='goal'){ const as=(Array.isArray(e.assistIds)?e.assistIds:[]).map(who).filter(Boolean); const sc=who(e.playerId);
+        text=`Goal${NAMES[scorer]?' '+NAMES[scorer]:''}${sc?': '+sc:''}${as.length?` (${as.join(', ')})`:sc?' (unassisted)':''}${txt(e.situation)&&!/^(ev|eq|5-?on-?5)$/i.test(txt(e.situation))?' · '+txt(e.situation):''}`; }
+      else if(type==='penalty'){ const pl=who(e.playerId); const why=txt(e.offence||e.offense||e.infraction||e.description||e.penaltyType); const mins=int(e.penaltyMinutes||e.minutes||e.duration);
+        text=`Penalty${tn?' '+tn:''}${pl?': '+pl:''}${mins?` · ${mins} min`:''}${why?' · '+why:''}`; }
+      else if(type==='shot') text=`Shot${tn?' by '+tn:''}${who(e.playerId)?': '+who(e.playerId):''}`;
+      else if(type==='faceoff') text=`Faceoff${tn?' won by '+tn:''}`;
+      else if(type==='goalkeeperChange') text = txt(e.code)==='GWS' ? 'Shootout attempt' : `Goalie ${/OUT/.test(txt(e.code))?'out':'in'}${tn?' for '+tn:''}${who(e.playerId)?': '+who(e.playerId):''}`;
+      else if(type==='timeout') text=`Timeout${tn?' '+tn:''}`;
+      else if(txt(e.code)==='GWG') text='Game-winning shootout goal';
+      else text=txt(e.code)||type;
+      const typeText=type==='goal'?'Goal':type==='penalty'?'Penalty':type==='shot'?'Shot':type==='faceoff'?'Faceoff':type==='timeout'?'Timeout':'Other';
+      out.push({id:String(e.id??i), text, type:{text:typeText}, scoringPlay:type==='goal', team:scorer||tc?{id:type==='goal'?scorer:tc}:undefined,
+        period:{number:per[0], displayValue:per[0]?periodName('wjc',per[0]):''}, clock:{displayValue:clock}, awayScore:gs, homeScore:hs});
+      ph=hs; pa=gs;
+    });
+    const nPer=comp.status.type.state==='in' ? Math.min(4, Math.max(1, comp.status.period||1)) : (comp.status.period>3?4:3);
+    [[h,'home'],[a,'away']].forEach(([c])=>{ const cc=comp.competitors.find(x=>x.id===c); if(plays?.length) cc.linescores=lines[c].slice(0,nPer).map(v=>({value:v, displayValue:String(v)})); });
+    const stat=(c)=>({team:{id:c}, statistics:[{name:'shots', label:'Shots on goal', displayValue:String(sog[c])},{name:'powerPlayGoals', label:'Power-play goals', displayValue:String(ppg[c])},{name:'penaltyMinutes', label:'Penalty minutes', displayValue:String(pim[c])}]});
+    const players=[[h,rh],[a,ra]].map(([c,r])=>{ const grp=(lab,f)=>{ const ps=r.filter(f); if(!ps.length) return null;
+        const goalie=lab==='Goalies';
+        const labels=goalie?['GP','SV','GA','SV%']:['GP','G','A','PTS','+/-','PIM'];
+        return {name:lab, text:lab, labels, athletes:ps.map(p=>{ const s=p.stats||p.statistics||{}, gk=s.goalkeeping||s;
+          const vals=goalie?[s.gamesPlayed,gk.saves,gk.goalsAgainst,gk.savePct??gk.savePercentage]:[s.gamesPlayed,s.goals,s.assists,s.points,s.plusMinus,s.penaltyMinutes];
+          return {athlete:{displayName:pname(p), shortName:pname(p), jersey:txt(p.number||p.jerseyNumber), position:{abbreviation:posAb(p)}}, stats:vals.map(v=>v==null?'':String(v))}; })
+          .sort((x,y)=>goalie?0:(+y.stats[3]||0)-(+x.stats[3]||0))}; };
+      return {team:{id:c}, statistics:[grp('Forwards',p=>posAb(p)==='F'), grp('Defense',p=>posAb(p)==='D'), grp('Goalies',p=>posAb(p)==='G')].filter(Boolean)}; });
+    return {header:{id:ev.id, competitions:[comp]}, plays:out, boxscore:{teams:plays?.length?[stat(a),stat(h)]:[], players:players.some(p=>p.statistics.length)?players:[]},
+      gameInfo:{venue:{fullName:txt(g.venue)}}, notes:comp.notes};
+  }
+  async function teamsAll(){ const {list}=await games(); const set=new Set(); list.forEach(g=>{ [g.homeTeamCode,g.guestTeamCode].forEach(c=>{ c=txt(c); if(decided(c)) set.add(c); }); });
+    return [...set].sort(); }
+  async function rankings(){
+    const {list}=await games(); if(!list.length) return {rankings:[]};
+    const T=table(list), now=Date.now();
+    const lastDay=list.filter(g=>txt(g.status)==='completed').map(g=>new Date(g.dateTime)).sort((x,y)=>y-x)[0];
+    const cut=lastDay?new Date(lastDay.getFullYear(),lastDay.getMonth(),lastDay.getDate()).getTime():now;
+    const G=groups(T), P=groups(table(list,cut));
+    const polls=Object.keys(G).filter(k=>k).sort().map(k=>({name:`Group ${k}`, shortName:`Group ${k}`, headline:'Preliminary round', occurrence:{displayValue:'Tournament points · goal difference'},
+      ranks:G[k].map((r,i)=>{ const pi=(P[k]||[]).findIndex(x=>x.c===r.c); return {current:i+1, previous:pi>=0?pi+1:i+1, team:team(r.c), points:r.pts, recordSummary:`${rec(r)} · GD ${r.gf-r.ga>0?'+':''}${r.gf-r.ga}`}; })}));
+    return {rankings:polls};
+  }
+  async function handle(url){
+    const u=new URL(url), p=u.pathname, q=u.searchParams;
+    let m;
+    if(/\/scoreboard$/.test(p)){
+      const day=q.get('dates')||ymd(new Date());
+      return {leagues:[{name:'World Juniors'}], events:await events(g=>{ const d=new Date(txt(g.dateTime)); return !isNaN(d) && ymd(d)===day; }, true)};
+    }
+    if(/\/rankings$/.test(p)) return rankings();
+    if(/\/standings$/.test(p)) return {children:[]};
+    if(/\/news$/.test(p)){
+      if(q.get('team')) return {articles:[]};
+      try{ const d=await googleNews('"World Juniors" hockey'); return {articles:(d.items||[]).filter(x=>x.title&&x.link).map(x=>({id:x.link, headline:x.title, description:'', links:{web:{href:x.link}}, published:x.published, images:[]}))}; }catch(e){ return {articles:[]}; }
+    }
+    if((m=/\/teams\/(\w+)\/schedule$/.exec(p))){ const c=m[1]; const {list}=await games(); const T=table(list);
+      return {team:{...team(c), recordSummary:rec(T[c])}, events:await events(g=>txt(g.homeTeamCode)===c||txt(g.guestTeamCode)===c, false)}; }
+    if((m=/\/teams\/(\w+)\/roster$/.exec(p))){ const t=tid(); const r=t?await roster(t,m[1]):[];
+      const grp=(lab,f)=>({position:lab, items:r.filter(f).sort((x,y)=>int(x.number)-int(y.number)).map(x=>{ const s=x.stats||{}, gk=s.goalkeeping;
+        const line=gk ? [s.gamesPlayed!=null?`${s.gamesPlayed} GP`:'', gk.savePct!=null?`${gk.savePct} SV%`:'', gk.goalsAgainstAverage!=null?`${gk.goalsAgainstAverage} GAA`:''] : [s.gamesPlayed!=null?`${s.gamesPlayed} GP`:'', s.goals!=null?`${s.goals} G`:'', s.assists!=null?`${s.assists} A`:'', s.points!=null?`${s.points} PTS`:''];
+        return {id:'', displayName:pname(x), jersey:txt(x.number||x.jerseyNumber), position:{abbreviation:posAb(x)}, displayHeight:txt(x.club), experience:{displayValue:line.filter(Boolean).join(' · ')}}; })});
+      return {athletes:[grp('Forwards',x=>posAb(x)==='F'), grp('Defense',x=>posAb(x)==='D'), grp('Goalies',x=>posAb(x)==='G')].filter(g=>g.items.length)}; }
+    if((m=/\/teams\/(\w+)$/.exec(p))){ const c=m[1]; const {list}=await games(); const T=table(list), G=groups(T), r=T[c];
+      const pos=r&&r.group&&G[r.group]?G[r.group].findIndex(x=>x.c===c)+1:0;
+      return {team:{...team(c), record:{items:[{type:'total', summary:rec(r)}]}, standingSummary:pos?`${ordn(pos)} in Group ${r.group}`:''}}; }
+    if(/\/teams$/.test(p)) return {sports:[{leagues:[{teams:(await teamsAll()).map(c=>({team:team(c)}))}]}]};
+    if(/\/summary$/.test(p)) return summary(q.get('event'));
+    throw new Error('Not available for the World Juniors');
+  }
+  return {handle, test:/\/(hockey\/wjc|hockey\/leagues\/wjc)(\/|$|\?)/};
+})();
+/* Saved copies of everything the app has loaded, so screens appear instantly and then update in place */
+const PC_NAME='scoreline-data-v1', PC_MAX_AGE=7*864e5;
+let pcache=null;
+async function pc(){ if(pcache!==null) return pcache; try{ pcache=('caches' in window) ? await caches.open(PC_NAME) : false; }catch(e){ pcache=false; } return pcache; }
+async function pcGet(url){ const c=await pc(); if(!c) return null; try{ const r=await c.match(url); if(!r) return null; return {t:+r.headers.get('x-saved')||0, d:await r.json()}; }catch(e){ return null; } }
+function pcPut(url, d){ pc().then(c=>{ if(!c) return; const body=JSON.stringify(d); if(body.length>4e6) return; c.put(url, new Response(body,{headers:{'content-type':'application/json','x-saved':String(Date.now())}})).catch(()=>{}); }); }
+async function pcPrune(){ const c=await pc(); if(!c) return; try{ for(const req of await c.keys()){ const r=await c.match(req); if(!r || Date.now()-(+r.headers.get('x-saved')||0)>PC_MAX_AGE) await c.delete(req); } }catch(e){} }
+let freshTimer=null;
+function freshArrived(){
+  clearTimeout(freshTimer);
+  freshTimer=setTimeout(async ()=>{
+    const a=document.activeElement;
+    if(a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.id!=='dpick'){ freshArrived(); return; } // don't redraw under someone typing
+    const pn=$('#panel'), keep=pn.scrollTop, y=window.scrollY;
+    if(PV==='game') await renderGame(); else if(PV==='team') await renderPanel(); else if(PV==='player') await renderPlayer(); else await render();
+    if(PV){ pn.scrollTop=keep; } else window.scrollTo(0,y);
+  }, 350);
 }
 async function getURL(url, ttl=60e3){
   const hit=mem.get(url);
@@ -581,7 +803,14 @@ async function getURL(url, ttl=60e3){
   if(hit?.p) return hit.p;
   const p=fetchJSON(url);
   mem.set(url,{...(hit||{}),p});
-  try{ const d=await p; mem.set(url,{t:Date.now(),d}); return d; }
+  const stale = hit?.d ? {t:hit.t, d:hit.d} : await pcGet(url);
+  if(stale && Date.now()-stale.t<PC_MAX_AGE){
+    if(!hit?.d) mem.set(url,{t:stale.t, d:stale.d, p});
+    p.then(d=>{ mem.set(url,{t:Date.now(),d}); pcPut(url,d); if(JSON.stringify(d)!==JSON.stringify(stale.d)) freshArrived(); })
+     .catch(()=>{ const m=mem.get(url); if(m){ delete m.p; } });
+    return stale.d;
+  }
+  try{ const d=await p; mem.set(url,{t:Date.now(),d}); pcPut(url,d); return d; }
   catch(e){ if(hit?.d){ mem.set(url,hit); return hit.d; } mem.delete(url); throw e; }
 }
 function api(lg, path, params={}, ttl=60e3){
@@ -824,7 +1053,7 @@ async function viewScores(el, alive){
     const l=show[i];
     if(r.status!=='fulfilled'){ failed.push(short(l)); return; }
     const evs=(r.value.events||[]);
-    if(!evs.length){ empty.push(short(l)); return; }
+    if(!evs.length){ if(!l.ev) empty.push(short(l)); return; }
     const ids=favIds(l.k);
     const rankF = ev => { const s=stateOf(compsOf(ev)[0],ev).state; return ({in:0,pre:1,post:2})[s]??3; };
     const sorted=[...evs].sort((a,b)=>rankF(a)-rankF(b) || new Date(a.date)-new Date(b.date));
@@ -847,6 +1076,7 @@ const taggedFor=(a,id)=>(a.categories||[]).some(c=>String(c.teamId??c.team?.id??
 function newsQuery(f){
   const L=LG[f.lg], sp=sportOf(L);
   const word = L.k==='csoft' ? 'softball' : ({football:'football',basketball:'basketball',baseball:'baseball',hockey:'hockey',soccer:'soccer',volleyball:'volleyball',lacrosse:'lacrosse'}[sp]||'');
+  if(L.nq) return `"${f.name}" "${L.nq}"`;
   return L.col ? `"${f.name}" ${/^Women/.test(L.n)?"women's ":''}${word}` : `"${f.name}"`;
 }
 async function googleNews(q){
@@ -991,10 +1221,10 @@ async function summaryCard(f, off){
   const parts=[];
   if(played.length){ parts.push(`Went <b>${w}–${l}${t?'–'+t:''}</b> ${off===0?'so far this week':'last week'}.`); }
   else parts.push(off===0?'No games played yet this week.':'Didn’t play last week.');
-  if(r && off===0){ if(r.cur && r.mv.cls==='up') parts.push(`Up ${r.mv.d} to <b>#${r.cur}</b> in the ${esc(r.poll)}.`);
-    else if(r.cur && r.mv.cls==='down') parts.push(`Fell ${-r.mv.d} to <b>#${r.cur}</b> in the ${esc(r.poll)}.`);
+  if(r && off===0){ if(r.cur && r.mv.cls==='up') parts.push(`Up ${r.mv.d} to <b>#${r.cur}</b> in ${/^group/i.test(r.poll)?'':'the '}${esc(r.poll)}.`);
+    else if(r.cur && r.mv.cls==='down') parts.push(`Fell ${-r.mv.d} to <b>#${r.cur}</b> in ${/^group/i.test(r.poll)?'':'the '}${esc(r.poll)}.`);
     else if(r.cur && r.mv.cls==='new') parts.push(`Entered the ${esc(r.poll)} at <b>#${r.cur}</b>.`);
-    else if(r.cur) parts.push(`Held at <b>#${r.cur}</b> in the ${esc(r.poll)}.`);
+    else if(r.cur) parts.push(`Held at <b>#${r.cur}</b> in ${/^group/i.test(r.poll)?'':'the '}${esc(r.poll)}.`);
     else if(r.mv.txt==='Out') parts.push(`Dropped out of the ${esc(r.poll)} (was #${r.prev}).`); }
   if(next) parts.push(`Next: ${vsAt(next)} ${next.opRank?'#'+next.opRank+' ':''}${esc(next.opName)}, ${fmtDay(next.date)}${next.st.state==='in'?' (live now)':' at '+fmtTime(next.date)}.`);
   const rows = inWk.map(g=>{ const done=g.st.state==='post';
@@ -1104,7 +1334,7 @@ async function panelOverview(team, sched, rec){
   const form = last5.length ? `<div class="sec" style="margin:6px 0 4px"><h2 style="font-size:16px">Last ${last5.length}</h2></div>
     <div class="res">${[...last5].reverse().map(g=>`<button class="res-row" data-act="game" data-lg="${P.lg}" data-id="${esc(g.ev.id)}"><span class="wl ${g.res}">${g.res}</span><span class="o">${vsAt(g)} ${esc(g.opName)} <span style="color:var(--muted)">· ${fmtShort(g.date)}</span></span><span class="sc">${esc(g.ms)}–${esc(g.os)}</span></button>`).join('')}</div>` : '';
   const summ = isFav(P.lg,P.id) ? '' : `<div class="note" style="padding:0">Star this team to add it to My Teams, your weekly recap and alerts.</div>`;
-  return `<div class="kv">${kv.map(([k,v])=>`<div><span>${esc(k)}</span><b class="num">${esc(v)}</b></div>`).join('')}</div>${r?.mv&&r.cur?`<div><span class="pill ${r.mv.cls}">${r.mv.cls==='new'?'New to the poll this week':r.mv.cls==='same'?'No change from last week':`${r.mv.txt} from #${r.prev} last week`}</span></div>`:''}${nextHtml}${form}${summ}`;
+  return `<div class="kv">${kv.map(([k,v])=>`<div><span>${esc(k)}</span><b class="num">${esc(v)}</b></div>`).join('')}</div>${r?.mv&&r.cur?`<div><span class="pill ${r.mv.cls}">${r.mv.cls==='new'?'New to the poll this week':r.mv.cls==='same'?(LG[P.lg].iihf?'Same place as yesterday':'No change from last week'):`${r.mv.txt} from #${r.prev} ${LG[P.lg].iihf?'yesterday':'last week'}`}</span></div>`:''}${nextHtml}${form}${summ}`;
 }
 function panelSchedule(sched){
   const games=sched?.games||[]; if(!games.length) return `<div class="quiet">No schedule available.</div>`;
@@ -1232,7 +1462,7 @@ function athRow(p, lg=P.lg){
 }
 async function panelRoster(){
   if(!LG[P.lg].t) return `<div class="quiet">Rosters aren't available for this sport.</div>`;
-  const mode=P.rmode||'start';
+  const mode=LG[P.lg].iihf?'full':(P.rmode||'start');
   const seg=`<div><div class="seg"><button data-act="rmode" data-v="start" aria-pressed="${mode==='start'}">Starters</button><button data-act="rmode" data-v="full" aria-pressed="${mode==='full'}">Full roster</button></div></div>`;
   const groups=await rosterData().catch(()=>[{label:'',items:[]}]);
   const total=groups.reduce((n,g)=>n+g.items.length,0);
@@ -1240,6 +1470,7 @@ async function panelRoster(){
   const full=()=> !total ? `<div class="quiet">No roster published for this team yet.</div>` : fbar('roster','Search by name, position or number')+`<div class="quiet" style="padding:0">${total} player${total===1?'':'s'}. Tap a player for stats.</div>` + noMatch('roster','No player matches that search.') + groups.filter(g=>g.items.length).map(g=>`<div class="roster-g" data-fg="roster">${g.label?`<h4>${esc(nice(g.label))}</h4>`:''}
     ${g.items.map(a=>{ const bits=[a.displayHeight, a.displayWeight, a.experience?.displayValue || (a.experience?.years!=null?(a.experience.years?a.experience.years+' yr':'Rookie'):null)].filter(Boolean);
       return athRow({id:a.id, name:a.displayName||a.fullName, pos:a.position?.abbreviation, jersey:a.jersey, head:a.headshot?.href, inj:a.injuries?.[0]?.status, line:bits.join(' · ')}); }).join('')}</div>`).join('');
+  if(LG[P.lg].iihf) return full().replace('Tap a player for stats.','Tournament stats from the IIHF.');
   if(mode==='full') return seg+full();
   const byId=new Map(); groups.forEach(g=>g.items.forEach(a=>byId.set(String(a.id),a)));
   let st=null; try{ st=await startersData(byId); }catch(e){}
@@ -1268,7 +1499,7 @@ async function panelNews(){
   if(!arts.length) return `<div class="quiet">No recent stories about this team.${S.server?'':' Connect your alert server in Settings to add more news sources.'}</div>`;
   return newsListHtml(arts,false,'pnews');
 }
-const NCATS=[['start','Game start'],['score','Scoring updates'],['final','Final score'],['news','News']];
+const NCATS=[['start','Game start'],['score','Scoring updates'],['final','Final score'],['news','News digest']];
 function notifToggles(key){ const n=S.notif[key]||{};
   return NCATS.map(([c,l])=>`<button class="nt" data-act="ntog" data-key="${esc(key)}" data-cat="${c}" aria-pressed="${!!n[c]}">${l}</button>`).join(''); }
 function panelAlerts(){
@@ -1276,7 +1507,7 @@ function panelAlerts(){
   return `<div class="card"><div class="srow"><div class="l"><b>Alerts for ${esc(P.team?.shortDisplayName||P.team?.displayName||'this team')}</b><small>Pick what you want to hear about.</small></div></div>
     <div class="ntoggles" style="padding-left:14px">${notifToggles(key)}</div></div>
     ${perm!=='granted'?`<div class="card"><div class="srow"><div class="l"><b>Notifications are off</b><small>${perm==='denied'?'Blocked in your browser settings for this site.':'Allow notifications so alerts can reach you.'}</small></div>${perm==='default'?'<button class="btn sm" data-act="perm">Allow</button>':''}</div></div>`:''}
-    <div class="note" style="padding:0">${NATIVE?'<span class="ok-dot"></span>Alerts are built into the app and arrive even when it’s closed. While your team plays, a small notification shows the live score. ':S.server?'<span class="ok-dot"></span>Alerts come from your alert server, so they arrive even when Scoreline is closed. ':'Alerts only arrive while Scoreline is open. Connect your alert server in Settings to get them any time. '}Scoring updates cover every score in football, baseball, hockey, soccer and lacrosse, and the end of each period in basketball and volleyball.${isFav(P.lg,P.id)?'':' Star this team to turn its alerts on.'}</div>`;
+    <div class="note" style="padding:0">${NATIVE?'<span class="ok-dot"></span>Alerts are built into the app and arrive even when it’s closed. With Scoring updates on, a small notification shows the live score while your team plays (swipe it away to hide it for that game). ':S.server?'<span class="ok-dot"></span>Alerts come from your alert server, so they arrive even when Scoreline is closed. ':'Alerts only arrive while Scoreline is open. Connect your alert server in Settings to get them any time. '}Scoring updates cover every score in football, baseball, hockey, soccer and lacrosse, and the end of each period in basketball and volleyball.${isFav(P.lg,P.id)?'':' Star this team to turn its alerts on.'}</div>`;
 }
 
 /* ---------------- Game page ---------------- */
@@ -1579,8 +1810,9 @@ async function renderGame(){
   const odds=gameOdds(d, away, home, comp);
   const plays=pre?[]:buildPlays(d, lg, away, home);
   const hasBox=(d.boxscore?.players||[]).some(p=>(p.statistics||[]).some(s=>(s.athletes||[]).some(a=>a.stats?.length)));
-  const tabs = pre ? [['bet','Betting'],['info','Preview']]
-    : [['stats','Stats'], plays.length&&['plays','Plays'], hasBox&&['box','Box score'], ['bet','Betting'], ['info','Info']].filter(Boolean);
+  const noBet=!!LG[lg].iihf;  // no betting lines for the World Juniors
+  const tabs = (pre ? [!noBet&&['bet','Betting'],['info','Preview']]
+    : [['stats','Stats'], plays.length&&['plays','Plays'], hasBox&&['box','Box score'], !noBet&&['bet','Betting'], ['info','Info']]).filter(Boolean);
   if(!G.tab || !tabs.some(x=>x[0]===G.tab)) G.tab = pre ? (odds?'bet':'info') : (live && plays.length ? 'plays' : 'stats');
   const nm=c=>c.team?.shortDisplayName||c.team?.displayName||c.team?.location||'';
   const rk=c=>{ const r=c.rank||c.curatedRank?.current; return r&&r<=25?`<span style="color:var(--muted)">${r} </span>`:''; };
@@ -1830,6 +2062,8 @@ async function viewSettings(el){
   let bat=false; try{ bat=NATIVE?NATIVE.batteryExempt():false; }catch(e){}
   const server = NATIVE
     ? `<div class="srow"><div class="l"><b>${bat?'<span class="ok-dot"></span>Live alerts can run':'Let Scoreline run during games'}</b><small>${bat?'Battery use is unrestricted, so live game alerts keep coming with the app closed.':'Android pauses apps to save battery. Allow this so live score alerts keep coming while your team plays.'}</small></div>${bat?'':'<button class="btn sm" data-act="battery">Allow</button>'}</div>
+       <div class="srow" style="flex-wrap:wrap"><div class="l"><b>News alerts</b><small>At most one alert per team, listing every new story since the last one.</small></div>
+         <div class="seg">${[[1,'1h'],[3,'3h'],[6,'6h'],[12,'12h'],[24,'Daily']].map(([v,l])=>`<button data-act="ngap" data-v="${v}" aria-pressed="${(S.newsGap||6)===v}">${l}</button>`).join('')}</div></div>
        <div class="srow"><div class="l"><b>Alert status</b><small id="srvStat">Checking…</small></div></div>`
     : S.server
     ? `<div class="srow"><div class="l"><b><span class="ok-dot"></span>Alert server connected</b><small id="srvStat">Alerts arrive even when Scoreline is closed.</small></div><button class="btn sm ghost" data-act="srvoff">Disconnect</button></div>`
@@ -1851,7 +2085,7 @@ async function viewSettings(el){
     <div class="sec"><h2>Data</h2></div>
     <div class="card"><div class="srow"><div class="l"><b>Clear saved data</b><small>Refreshes team lists. Your favorites stay.</small></div><button class="btn sm ghost" data-act="clearcache">Clear</button></div>
     <div class="note">Scores, stats, odds, rosters and injuries come from ESPN’s public data feeds. Team news also comes from Google News when your alert server is connected.</div></div>`;
-  if(NATIVE){ try{ const d=JSON.parse(NATIVE.status()); const el2=$('#srvStat'); if(el2) el2.textContent = d.lastRun ? `Last checked ${ago(d.lastRun)==='now'?'just now':ago(d.lastRun)+' ago'}${d.liveNow?` · following ${d.liveNow} game${d.liveNow>1?'s':''} now`:''}${d.games&&!d.liveNow?` · ${d.games} upcoming game${d.games>1?'s':''} on the radar`:''}${d.lastError?' · Last problem: '+d.lastError:''}` : 'Waiting for the first check.'; }catch(e){} }
+  if(NATIVE){ try{ const d=JSON.parse(NATIVE.status()); const el2=$('#srvStat'); if(el2) el2.textContent = d.lastRun ? `Last checked ${ago(d.lastRun)==='now'?'just now':ago(d.lastRun)+' ago'}${d.liveNow?` · following ${d.liveNow} game${d.liveNow>1?'s':''} now`:''}${d.games&&!d.liveNow?` · ${d.games} upcoming game${d.games>1?'s':''} on the radar`:''}${d.nextCheck&&!d.liveNow?` · next check ${fmtTime(d.nextCheck)}`:''}${d.exact===false?' · Exact alarms are off, so checks may run late':''}${d.lastError?' · Last problem: '+d.lastError:''}` : 'Waiting for the first check.'; }catch(e){} }
   else if(S.server) fetch(S.server+'/status').then(r=>r.json()).then(d=>{ const el=$('#srvStat'); if(!el) return;
     el.textContent = d.lastRun ? `Checked your teams ${ago(d.lastRun)==='now'?'just now':ago(d.lastRun)+' ago'}${d.watchingGames?` · watching ${d.watchingGames} game${d.watchingGames>1?'s':''}`:''}${d.lastError?' · Last problem: '+d.lastError:''}` : 'Connected. Waiting for the first check, which runs every minute.'; }).catch(()=>{ const el=$('#srvStat'); if(el) el.textContent='Can’t reach the alert server right now.'; });
 }
@@ -1948,8 +2182,8 @@ async function syncServer(strict){
     lsSet('sl.sync', Date.now());
   }catch(e){ if(strict) throw e; console.warn('sync', e); }
 }
-function alertTeams(){ return S.favs.filter(f=>LG[f.lg]).map(f=>({lg:f.lg, path:LG[f.lg].p, id:String(f.id), name:f.name, short:f.short||f.name, sport:sportOf(LG[f.lg]), cats:S.notif[f.lg+':'+f.id]||{}})); }
-function syncNative(){ if(!NATIVE) return; try{ NATIVE.setConfig(JSON.stringify({teams:alertTeams(), on:S.notifOn})); }catch(e){ console.warn(e); } }
+function alertTeams(){ return S.favs.filter(f=>LG[f.lg]).map(f=>({lg:f.lg, path:LG[f.lg].p, id:String(f.id), name:f.name, short:f.short||f.name, q:newsQuery(f), sport:sportOf(LG[f.lg]), cats:S.notif[f.lg+':'+f.id]||{}})); }
+function syncNative(){ if(!NATIVE) return; try{ NATIVE.setConfig(JSON.stringify({teams:alertTeams(), on:S.notifOn, newsGapHours:S.newsGap||6})); }catch(e){ console.warn(e); } }
 const syncSoon=(()=>{ let t; return ()=>{ clearTimeout(t); t=setTimeout(()=>{ if(NATIVE) syncNative(); else syncServer(); }, 800); }; })();
 async function serverTest(){
   try{ const sub=await pushSub(); const r=await fetch(S.server+'/test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint:sub.endpoint})});
@@ -2007,6 +2241,7 @@ document.addEventListener('click', async e=>{
     case 'srvconnect': connectServer($('#srvUrl')?.value); break;
     case 'srvoff': disconnectServer(); break;
     case 'odds': S.showOdds=!S.showOdds; save(); render(); break;
+    case 'ngap': S.newsGap=+v; save(); syncSoon(); render(); toast(v==='24'?'News alerts at most once a day per team':`News alerts at most every ${v} hour${v==='1'?'':'s'} per team`); break;
     case 'favrm': { const f=S.favs[+v]; if(f) toggleFav(f.lg,f); render(); break; }
     case 'favmv': { const i=+v, j=i+(+b.dataset.d); if(j>=0&&j<S.favs.length){ [S.favs[i],S.favs[j]]=[S.favs[j],S.favs[i]]; save(); render(); } break; }
     case 'theme': S.theme=v; save(); applyTheme(); render(); break;
@@ -2045,8 +2280,21 @@ applyTheme();
 S.day=ymd(new Date());
 if(TABS.some(t=>t[0]===location.hash.slice(1))) S.tab=location.hash.slice(1);
 else if(!/^#[tga]-/.test(location.hash)) history.replaceState(null,'','#'+S.tab);
+if(NATIVE && !S.favs.length){
+  try{ const c=JSON.parse(NATIVE.getConfig()||'{}');
+    (c.teams||[]).forEach(t=>{ if(!LG[t.lg] || isFav(t.lg,t.id)) return; S.favs.push({lg:t.lg, id:String(t.id), name:t.name, short:t.short, logo:''}); S.notif[t.lg+':'+t.id]=t.cats||{}; if(!S.enabled.includes(t.lg)) S.enabled.push(t.lg); });
+    if(S.favs.length){ S.notifOn=c.on!==false; save(); }
+  }catch(e){}
+}
 render();
 if(/^#[tga]-/.test(location.hash)) route();
+setTimeout(()=>{
+  // fill in any missing team logos, then warm up the screens people open most
+  S.favs.filter(f=>!f.logo && LG[f.lg]).forEach(f=>api(f.lg,`teams/${f.id}`,{},864e5).then(d=>{ const l=logoOf(d.team); if(l){ f.logo=l; save(); freshArrived(); } }).catch(()=>{}));
+  enabledLeagues().forEach(l=>loadBoard(l.k, ymd(new Date())).catch(()=>{}));
+  S.favs.filter(f=>LG[f.lg]?.t).forEach(f=>schedule(f).catch(()=>{}));
+}, 1200);
+setTimeout(pcPrune, 15000);
 if(NATIVE){
   document.documentElement.classList.add('native');
   window.scorelineOpen=h=>{ if(/^#[tga]-/.test(h)) pushPanel(h); else location.hash=h; };
