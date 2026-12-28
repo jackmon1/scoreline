@@ -1,0 +1,72 @@
+name: Build Scoreline
+
+# Builds the Android app and the Pebble watch app on every change, and publishes both
+# (plus the one-file build scripts) as a release you can download on your phone.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'watch/**', 'tools/**', '.github/workflows/build.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Build the APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - run: cp android/app/build/outputs/apk/release/app-release.apk Scoreline.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Scoreline-apk, path: Scoreline.apk }
+
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the Pebble tool and SDK
+        run: |
+          uv tool install --python 3.13 pebble-tool
+          (yes || true) | pebble sdk install latest
+      - name: Build the watch app
+        working-directory: watch
+        run: |
+          node -e "const fs=require('fs');fs.writeFileSync('src/pkjs/config.js','// Generated from config/config.html when you build. Edit that file instead.\nmodule.exports = '+JSON.stringify(fs.readFileSync('config/config.html','utf8'))+';\n')"
+          pebble build
+          cp build/*.pbw ../Scoreline.pbw
+      - uses: actions/upload-artifact@v4
+        with: { name: Scoreline-pbw, path: Scoreline.pbw }
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [android, watch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - name: Pack the one-file build scripts
+        run: tools/pack.sh
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.${{ github.run_number }}
+          name: Scoreline 2.${{ github.run_number }}
+          body: |
+            - **Scoreline.apk**: open it on your phone to install or update the app.
+            - **Scoreline.pbw**: open it with the Pebble app to install or update the watch app.
+            - **build-scoreline.sh** / **build-scoreline-watch.sh**: build either one yourself on Linux.
+          files: |
+            Scoreline.apk
+            Scoreline.pbw
+            build-scoreline.sh
+            build-scoreline-watch.sh
+          make_latest: true

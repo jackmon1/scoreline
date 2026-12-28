@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scoreline settings</title>
+<style>
+:root{--bg:#f2f4f7;--card:#fff;--ink:#0e1621;--muted:#5a6675;--line:#dde2e9;--accent:#1d4ed8;--accent-ink:#fff;--soft:#e3eafc;--fav:#c98a00;--pin:#0a84c6;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0a0e14;--card:#131920;--ink:#e7ecf2;--muted:#8a96a5;--line:#232d39;--accent:#6f95ff;--accent-ink:#0a0e14;--soft:#1a2848;--fav:#e3b52c;--pin:#4fb3ec;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:0 16px 96px}
+h1{font-size:24px;margin:20px 0 2px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:22px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:10px;padding:11px 14px;border-top:1px solid var(--line);min-height:48px}
+.row:first-child{border-top:0}
+.row .l{flex:1;min-width:0}
+.row .l b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .l small{color:var(--muted);font-size:12px}
+.bar{width:4px;align-self:stretch;border-radius:2px;margin:-4px 0}
+.bar.fav{background:var(--fav)} .bar.pin{background:var(--pin)}
+select,input[type=search]{width:100%;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;padding:0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:12px}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;font-weight:600;font-size:14px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.chk.on{border-color:var(--accent);background:var(--soft)}
+.ib{width:36px;height:36px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px;flex:none}
+.ib:disabled{opacity:.35}
+.tg{height:34px;padding:0 12px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 13px system-ui,sans-serif;flex:none}
+.tg.fav[aria-pressed=true]{background:var(--fav);border-color:var(--fav);color:#111}
+.tg.pin[aria-pressed=true]{background:var(--pin);border-color:var(--pin);color:#fff}
+.find{padding:12px;display:grid;gap:8px}
+.empty{padding:14px;color:var(--muted);font-size:14px}
+.note{color:var(--muted);font-size:13px;margin:8px 2px 0}
+.save{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);display:flex;gap:10px}
+.save button{flex:1;height:48px;border-radius:12px;border:0;font:700 16px system-ui,sans-serif}
+#saveBtn{background:var(--accent);color:var(--accent-ink)}
+#cancelBtn{background:var(--card);color:var(--ink);border:1px solid var(--line);flex:0 0 34%}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:6px 2px 0}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+</style>
+</head>
+<body>
+<h1>Scoreline</h1>
+<p class="sub">Settings for your Pebble. Tap Save to send them to your watch.</p>
+
+<h2>Opens to</h2>
+<div class="card"><div class="find"><select id="start" aria-label="Screen Scoreline opens to"></select></div></div>
+
+<h2>Favorite teams</h2>
+<div class="card" id="favs"></div>
+<h2>Pinned teams</h2>
+<div class="card" id="pins"></div>
+<p class="note">Games are listed favorites first, then pinned teams, then everyone else.</p>
+<div class="legend"><span style="--c:var(--fav)">Favorite</span><span style="--c:var(--pin)">Pinned</span></div>
+
+<h2>Add a team</h2>
+<div class="card">
+  <div class="find">
+    <select id="lg" aria-label="Sport"></select>
+    <input id="q" type="search" placeholder="Search teams, like Chiefs or Ohio State" autocomplete="off" aria-label="Search teams">
+  </div>
+  <div id="results"><div class="empty">Pick a sport and type a team name.</div></div>
+</div>
+
+<h2>Sports on your watch</h2>
+<div class="card"><div class="grid" id="sports"></div></div>
+
+<div class="save"><button id="cancelBtn" type="button">Cancel</button><button id="saveBtn" type="button">Save</button></div>
+
+<script>
+var DATA = __STATE__;
+var S = DATA.S, LEAGUES = DATA.leagues, LG = {};
+LEAGUES.forEach(function (l) { LG[l.k] = l; });
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function idx(arr, lg, id) { for (var i = 0; i < arr.length; i++) if (arr[i].lg === lg && String(arr[i].id) === String(id)) return i; return -1; }
+
+function drawStart() {
+  var opts = [['fav', 'Favorites (your teams)'], ['menu', 'Menu (all sports)'], ['live', 'Live now'], ['rank', 'Rankings']];
+  LEAGUES.filter(function (l) { return S.sports.indexOf(l.k) >= 0; }).forEach(function (l) { opts.push(['sport:' + l.k, l.n + ' scores']); });
+  $('start').innerHTML = opts.map(function (o) { return '<option value="' + o[0] + '"' + (S.start === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('');
+  if ($('start').value !== S.start) S.start = $('start').value;
+}
+function drawTeams(id, list, kind) {
+  var box = $(id);
+  if (!list.length) { box.innerHTML = '<div class="empty">None yet. Add one below.</div>'; return; }
+  box.innerHTML = list.map(function (t, i) {
+    return '<div class="row"><span class="bar ' + kind + '"></span><div class="l"><b>' + esc(t.name || t.short) + '</b><small>' + esc(LG[t.lg] ? LG[t.lg].n : t.lg) + '</small></div>' +
+      '<button class="ib" data-k="' + kind + '" data-i="' + i + '" data-a="up" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>&uarr;</button>' +
+      '<button class="ib" data-k="' + kind + '" data-i="' + i + '" data-a="rm" aria-label="Remove">&times;</button></div>';
+  }).join('');
+}
+function drawSports() {
+  $('sports').innerHTML = LEAGUES.map(function (l) {
+    var on = S.sports.indexOf(l.k) >= 0;
+    return '<label class="chk' + (on ? ' on' : '') + '"><input type="checkbox" data-sport="' + l.k + '"' + (on ? ' checked' : '') + '>' + esc(l.n) + '</label>';
+  }).join('');
+}
+function drawLeagueSelect() {
+  $('lg').innerHTML = LEAGUES.map(function (l) { return '<option value="' + l.k + '">' + esc(l.n) + '</option>'; }).join('');
+}
+function drawAll() { drawStart(); drawTeams('favs', S.favs, 'fav'); drawTeams('pins', S.pins, 'pin'); drawSports(); drawResults(); }
+
+/* team search: the lists come built into this page from your phone (no network needed here) */
+var teamCache = {};
+function loadTeams(lg, cb) {
+  if (teamCache[lg]) return cb(teamCache[lg]);
+  var packed = (DATA.teams || {})[lg];
+  if (!packed) { $('results').innerHTML = '<div class="empty">This sport’s teams didn’t load on your phone. Close settings and open them again.</div>'; return; }
+  teamCache[lg] = packed.split('!').map(function (row) {
+    var f = row.split('~');
+    return { lg: lg, id: f[0], name: f[1] || '', short: f[2] || f[1] || '', abbr: f[3] || '' };
+  }).filter(function (t) { return t.id && t.name; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  cb(teamCache[lg]);
+}
+function drawResults() {
+  var lg = $('lg').value, q = $('q').value.trim().toLowerCase();
+  if (!lg) return;
+  loadTeams(lg, function (teams) {
+    var words = q.split(/\s+/).filter(Boolean);
+    var hits = teams.filter(function (t) { var s = (t.name + ' ' + t.abbr).toLowerCase(); return words.every(function (w) { return s.indexOf(w) >= 0; }); });
+    if (!words.length && hits.length > 40) { $('results').innerHTML = '<div class="empty">' + hits.length + ' teams. Type a name to narrow it down.</div>'; return; }
+    if (!hits.length) { $('results').innerHTML = '<div class="empty">No teams match.</div>'; return; }
+    $('results').innerHTML = hits.slice(0, 60).map(function (t) {
+      var f = idx(S.favs, t.lg, t.id) >= 0, p = idx(S.pins, t.lg, t.id) >= 0;
+      return '<div class="row"><div class="l"><b>' + esc(t.name) + '</b><small>' + esc(t.abbr) + '</small></div>' +
+        '<button class="tg fav" data-team="' + t.id + '" data-to="favs" aria-pressed="' + f + '">' + (f ? '★ Favorite' : '☆ Favorite') + '</button>' +
+        '<button class="tg pin" data-team="' + t.id + '" data-to="pins" aria-pressed="' + p + '">' + (p ? 'Pinned' : 'Pin') + '</button></div>';
+    }).join('');
+  });
+}
+function toggleTeam(lg, id, to) {
+  var t = (teamCache[lg] || []).filter(function (x) { return x.id === String(id); })[0];
+  if (!t) return;
+  var list = S[to], other = to === 'favs' ? S.pins : S.favs, i = idx(list, lg, id);
+  if (i >= 0) list.splice(i, 1);
+  else {
+    list.push({ lg: lg, id: t.id, name: t.name, short: t.short, abbr: t.abbr });
+    var j = idx(other, lg, id); if (j >= 0) other.splice(j, 1);   // a team is a favorite or pinned, not both
+    if (S.sports.indexOf(lg) < 0) S.sports.push(lg);
+  }
+  drawAll();
+}
+
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.team) { toggleTeam($('lg').value, b.dataset.team, b.dataset.to); return; }
+  if (b.dataset.a) {
+    var list = b.dataset.k === 'fav' ? S.favs : S.pins, i = +b.dataset.i;
+    if (b.dataset.a === 'rm') list.splice(i, 1);
+    if (b.dataset.a === 'up' && i > 0) { var t = list[i]; list[i] = list[i - 1]; list[i - 1] = t; }
+    drawAll();
+  }
+});
+document.addEventListener('change', function (e) {
+  var el = e.target;
+  if (el.dataset.sport) {
+    var k = el.dataset.sport, i = S.sports.indexOf(k);
+    if (el.checked && i < 0) S.sports.push(k);
+    if (!el.checked && i >= 0) S.sports.splice(i, 1);
+    S.sports.sort(function (a, b) { return LEAGUES.indexOf(LG[a]) - LEAGUES.indexOf(LG[b]); });
+    drawAll();
+  }
+  if (el.id === 'start') S.start = el.value;
+  if (el.id === 'lg') { $('q').value = ''; drawResults(); }
+});
+var qTimer;
+$('q').addEventListener('input', function () { clearTimeout(qTimer); qTimer = setTimeout(drawResults, 150); });
+$('saveBtn').addEventListener('click', function () {
+  var out = { sports: S.sports, start: S.start, favs: S.favs, pins: S.pins };
+  location.href = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(out));
+});
+$('cancelBtn').addEventListener('click', function () { location.href = 'pebblejs://close'; });
+
+drawLeagueSelect();
+var firstLg = (S.favs[0] && S.favs[0].lg) || S.sports[0] || 'nfl';
+$('lg').value = firstLg;
+drawAll();
+</script>
+</body>
+</html>

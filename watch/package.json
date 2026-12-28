@@ -1,0 +1,47 @@
+{
+  "name": "scoreline-watch",
+  "author": "Scoreline",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app",
+    "sports",
+    "scores"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Scoreline",
+    "uuid": "12a9c2d2-e053-4d8f-b0a2-56830cdf2fa6",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [
+      "CMD",
+      "REQ",
+      "KIND",
+      "IDX",
+      "COUNT",
+      "DATA",
+      "TITLE",
+      "REFRESH"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    },
+    "capabilities": [
+      "configurable"
+    ]
+  }
+}
